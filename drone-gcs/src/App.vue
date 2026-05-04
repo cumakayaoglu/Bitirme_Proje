@@ -1,67 +1,93 @@
 <template>
-  <div class="gcs-container">
-    <div class="header">
-      <h1>SenseAI - Yerel Kontrol İstasyonu (GCS)</h1>
-      <span class="status">Durum: Çevrimdışı Simülasyon Bekleniyor...</span>
+  <div id="app-container">
+    <div class="sidebar">
+      <h2>Afet Koordinasyon</h2>
+      
+      <div class="env-card">
+        <h3>🌍 Çevre Şartları</h3>
+        <p>🌩️ <strong>Mikro-Klima Sistemi Aktif</strong></p>
+        <p style="font-size: 12px; opacity: 0.8;">Her enkaz bölgesinin kendi yerel rüzgar şiddeti (veri tepsisinde) mevcuttur. Batarya tüketimi bu lokal verilere göre hesaplanmaktadır.</p>
+      </div>
+
+      <div 
+        v-for="drone in drones" 
+        :key="drone.drone_id" 
+        class="drone-card"
+        :class="{ 'danger': drone.battery < 20 }"
+      >
+        <h3>🚁 Drone {{ drone.drone_id }}</h3>
+        <p>🔋 Batarya: <strong>%{{ drone.battery }}</strong></p>
+        <p>🎯 Hedef: <strong>{{ drone.target_severity }}</strong></p>
+      </div>
     </div>
+
     <div id="map"></div>
   </div>
 </template>
 
-<script setup lang="ts">
-import { onMounted } from 'vue'
+<script setup>
+import { ref, onMounted } from 'vue'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 
-onMounted(() => {
-  // Haritayı başlatıyoruz
-  const map = L.map('map').setView([40.9845, 29.0250], 16)
+const drones = ref([])
+let map = null
+let markers = {} 
+let targetCircles = []
 
+onMounted(() => {
+  map = L.map('map').setView([40.99, 29.02], 14)
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    maxZoom: 19,
-    attribution: 'SenseAI Afet Lojistik Sistemi'
+    attribution: '© OpenStreetMap'
   }).addTo(map)
 
-  // Drone işaretçisini (marker) oluşturup bir değişkene atıyoruz 
-  // ki sonradan yerini değiştirebilelim.
-  const droneMarker = L.marker([40.9845, 29.0250]).addTo(map)
-  droneMarker.bindPopup('<b>Drone 1</b><br>Batarya: %100').openPopup()
-
-  // --- SİHRİN BAŞLADIĞI YER: WEBSOCKET BAĞLANTISI ---
+  const ws = new WebSocket('ws://localhost:8000/ws')
   
-  // Python sunucumuza bağlanıyoruz
-  const ws = new WebSocket("ws://localhost:8000/ws")
-
-  // Python'dan her yeni veri geldiğinde bu fonksiyon çalışır
   ws.onmessage = (event) => {
-    const data = JSON.parse(event.data)
+    const payload = JSON.parse(event.data)
+    drones.value = payload.drones
     
-    // Gelen yeni koordinatlara göre drone'un yerini güncelle
-    droneMarker.setLatLng([data.lat, data.lon])
-    
-    // Harita kamerası drone'u takip etsin
-    map.panTo([data.lat, data.lon])
-    
-    // Batarya yüzdesini ekranda güncelle
-    droneMarker.setPopupContent(`<b>Drone 1</b><br>Batarya: %${data.battery}`)
-  }
+    payload.drones.forEach(drone => {
+      if (!markers[drone.drone_id]) {
+        markers[drone.drone_id] = L.marker([drone.lat, drone.lon]).addTo(map)
+          .bindTooltip(`Drone ${drone.drone_id}`, { permanent: true, direction: 'right' })
+      } else {
+        markers[drone.drone_id].setLatLng([drone.lat, drone.lon])
+      }
+    })
 
-  // Bağlantı başarılı olduğunda üstteki yazıyı yeşil yapıp değiştiriyoruz
-  ws.onopen = () => {
-    const statusEl = document.querySelector('.status') as HTMLElement
-    if(statusEl) {
-      statusEl.textContent = "Durum: Canlı Telemetri Akışı Aktif"
-      statusEl.style.color = "#2ecc71" // Yeşil
-    }
+    targetCircles.forEach(circle => map.removeLayer(circle))
+    targetCircles = []
+
+    payload.targets.forEach(target => {
+        let circle = L.circle([target.lat, target.lon], {
+            color: 'red',
+            fillColor: '#f03',
+            fillOpacity: 0.5,
+            radius: target.severity * 12
+        })
+        .bindTooltip(`
+            <div style="text-align:center;">
+                <b>🚨 Enkaz Bölgesi ${target.id}</b><br>
+                Şiddet Seviyesi: <b style="color:red;">${target.severity}</b><br>
+                Lokal Rüzgar: <b>${target.wind} km/s</b><br>
+                Yönlendirilen: <b>${target.claimer}</b>
+            </div>
+        `, { permanent: false, direction: 'top' })
+        .addTo(map)
+        
+        targetCircles.push(circle)
+    })
   }
 })
 </script>
 
 <style>
-body, html { margin: 0; padding: 0; width: 100%; height: 100%; font-family: Arial, sans-serif; background-color: #1e1e1e; color: white; }
-.gcs-container { display: flex; flex-direction: column; height: 100vh; }
-.header { background-color: #2c3e50; padding: 15px 20px; display: flex; justify-content: space-between; align-items: center; border-bottom: 3px solid #3498db; }
-.header h1 { margin: 0; font-size: 20px; }
-.status { font-size: 14px; color: #e74c3c; font-weight: bold; }
-#map { flex-grow: 1; width: 100%; z-index: 1; }
+body { margin: 0; padding: 0; }
+#app-container { display: flex; height: 100vh; font-family: sans-serif; }
+.sidebar { width: 320px; background: #2c3e50; color: white; padding: 20px; box-sizing: border-box; overflow-y: auto;}
+.env-card { background: #d35400; margin-bottom: 20px; padding: 15px; border-radius: 8px; }
+.drone-card { background: #34495e; margin: 10px 0; padding: 15px; border-radius: 8px; transition: 0.3s;}
+.drone-card.danger { background: #c0392b; }
+#map { flex: 1; height: 100%; z-index: 1; }
 </style>

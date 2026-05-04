@@ -1,93 +1,131 @@
 import gymnasium as gym
 from gymnasium import spaces
 import numpy as np
-import networkx as nx
 import osmnx as ox
+import random
+import networkx as nx
 
 class DroneRoutingEnv(gym.Env):
     def __init__(self):
         super(DroneRoutingEnv, self).__init__()
         
-        print("Eğitim Ortamı Kuruluyor: Harita Yükleniyor...")
+        print("Sürü Zekası (MİKRO-KLİMA VE MATEMATİKSEL KANIT) Kuruluyor...")
         self.G = ox.load_graphml("kadikoy_yol_agi.graphml")
         self.nodes = list(self.G.nodes())
         
-        # ACTION SPACE (Eylem Uzayı):
-        # Drone'un gidebileceği maksimum komşu sokak sayısı. 
-        # Bir kavşakta en fazla 4 yol ayrımı olduğunu varsayıyoruz (0: İleri, 1: Sağa, 2: Sola, 3: Geri)
-        self.action_space = spaces.Discrete(4)
+        self.num_drones = 3
+        self.num_targets = 10
+        self.action_space = spaces.MultiDiscrete([self.num_targets, self.num_targets, self.num_targets])
         
-        # OBSERVATION SPACE (Durum Uzayı):
-        # Yapay zekanın o an gördüğü veriler: [Drone_Enlem, Drone_Boylam, Kalan_Batarya, Hedef_Enlem, Hedef_Boylam]
-        # Değerlerin minimum ve maksimum sınırlarını belirliyoruz.
-        low = np.array([-90.0, -180.0, 0.0, -90.0, -180.0], dtype=np.float32)
-        high = np.array([90.0, 180.0, 100.0, 90.0, 180.0], dtype=np.float32)
+        low = np.full(50, -180.0, dtype=np.float32)
+        high = np.full(50, 1000.0, dtype=np.float32)
         self.observation_space = spaces.Box(low, high, dtype=np.float32)
+        self.base_node = self.nodes[0]
         
-        # Başlangıç ve Hedef Noktaları (Şimdilik sabit, ileride rastgele olacak)
-        self.start_node = self.nodes[0]
-        self.target_node = self.nodes[100] # Rastgele uzak bir nokta
-        
-        self.current_node = self.start_node
-        self.battery = 100.0
-
     def reset(self, seed=None, options=None):
-        """Eğitim başa sardığında (drone hedefe ulaştığında veya şarjı bittiğinde) her şeyi sıfırlar."""
         super().reset(seed=seed)
-        self.current_node = self.start_node
-        self.battery = 100.0
+        self.drone_nodes = [self.base_node, self.base_node, self.base_node]
+        self.drone_batteries = [500.0, 500.0, 500.0] 
         
-        # Başlangıç durumunu (State) geri döndür
-        obs = self._get_obs()
-        return obs, {}
+        # --- MATEMATİKSEL KANIT İÇİN TAKİP DEĞİŞKENLERİ ---
+        self.drone_distances = [0.0, 0.0, 0.0] # Kaç metre uçtular?
+        self.drone_cleared_targets = [0, 0, 0] # Kaç enkaz kurtardılar?
+        
+        self.targets = []
+        target_nodes = random.sample(self.nodes[1:], self.num_targets)
+        for node in target_nodes:
+            severity = random.randint(1, 10)
+            local_wind = random.uniform(0.0, 8.0) # SİHİR 1: Her bölgenin kendi rüzgarı var!
+            
+            self.targets.append({
+                "node": node,
+                "severity": severity,
+                "local_wind": local_wind,
+                "active": 1.0,
+                "claimed_by": -1 
+            })
+            
+        return self._get_obs(), {}
 
     def step(self, action):
-        """Yapay zeka bir karar (action) verdiğinde bu fonksiyon çalışır. Asıl mantık buradadır."""
+        reward = 0.0
         
-        # 1. Action'a göre komşu düğüme (sokağa) git
-        neighbors = list(self.G.neighbors(self.current_node))
-        
-        # Eğer yapay zekanın seçtiği yön, o kavşaktaki yol sayısından büyükse (örn: 4 seçti ama 2 yol var)
-        # olduğu yerde beklet veya rastgele birine sok (Basitlik için modunu alıyoruz)
-        if len(neighbors) > 0:
-            next_node = neighbors[action % len(neighbors)]
-        else:
-            next_node = self.current_node
+        for i in range(self.num_drones):
+            if self.drone_batteries[i] <= 0:
+                continue 
+                
+            target_idx = action[i]
+            target = self.targets[target_idx]
+            current = self.drone_nodes[i]
             
-        self.current_node = next_node
-        
-        # 2. Bataryayı düşür (Her hareket bir maliyettir)
-        self.battery -= 1.0
-        
-        # 3. ÖDÜL VE CEZA MEKANİZMASI (REWARD)
-        reward = 0
-        terminated = False
-        truncated = False
-        
-        # Ceza: Boşuna hareket ettiği her adım için ufak bir ceza (-0.1) verelim ki en kısa yolu bulsun.
-        reward -= 0.1 
-        
-        if self.current_node == self.target_node:
-            # Ödül: Hedefe ulaştı!
-            reward += 1000.0
-            terminated = True
-            print("BAŞARI: Model hedefe ulaştı!")
+            if target["active"] == 0.0 or (target["claimed_by"] != -1 and target["claimed_by"] != i):
+                best_target = None
+                min_dist = 999999.0
+                for t in self.targets:
+                    if t["active"] == 1.0 and (t["claimed_by"] == -1 or t["claimed_by"] == i):
+                        dy = self.G.nodes[t["node"]]['y'] - self.G.nodes[current]['y']
+                        dx = self.G.nodes[t["node"]]['x'] - self.G.nodes[current]['x']
+                        dist = (dx**2 + dy**2)**0.5
+                        if dist < min_dist:
+                            min_dist = dist
+                            best_target = t
+                
+                if best_target is not None:
+                    target = best_target
             
-        elif self.battery <= 0:
-            # Ceza: Bataryası bitti!
-            reward -= 500.0
-            terminated = True
+            if target["active"] == 1.0:
+                target["claimed_by"] = i
+
+            # ŞOFÖR (DIJKSTRA) VE MESAFE HESABI
+            if current != target["node"]:
+                try:
+                    path = nx.shortest_path(self.G, source=current, target=target["node"])
+                    if len(path) > 1:
+                        next_node = path[1]
+                        
+                        # SİHİR 2: İki düğüm arası fiziki mesafeyi (Metre) hesapla ve kaydet
+                        dy = self.G.nodes[next_node]['y'] - self.G.nodes[current]['y']
+                        dx = self.G.nodes[next_node]['x'] - self.G.nodes[current]['x']
+                        step_dist_meters = ((dx**2 + dy**2)**0.5) * 111000 # Dereceyi metreye çevir
+                        self.drone_distances[i] += step_dist_meters
+                        
+                        self.drone_nodes[i] = next_node
+                except nx.NetworkXNoPath:
+                    pass
             
-        # Yeni durumu (State) hesapla
-        obs = self._get_obs()
+            # SİHİR 3: Batarya artık GİTTİĞİ BÖLGENİN rüzgarına göre düşüyor!
+            battery_drop = 1.0 + (target["local_wind"] * 0.15)
+            self.drone_batteries[i] -= battery_drop
+            
+            if self.drone_batteries[i] <= 0:
+                reward -= 500.0
+                
+            # Hedefe ulaşıldıysa
+            if self.drone_nodes[i] == target["node"] and target["active"] == 1.0:
+                reward += target["severity"] * 100.0
+                self.drone_cleared_targets[i] += 1 # Başarıyı kaydet
+                target["active"] = 0.0
+                target["claimed_by"] = -1 
         
-        return obs, reward, terminated, truncated, {}
+        all_targets_cleared = all(t["active"] == 0.0 for t in self.targets)
+        all_drones_dead = all(b <= 0 for b in self.drone_batteries)
+        
+        terminated = all_targets_cleared or all_drones_dead
+        
+        return self._get_obs(), reward, terminated, False, {}
 
     def _get_obs(self):
-        """Yapay zekanın gözünden o anki dünyayı array olarak döndürür."""
-        drone_lat = self.G.nodes[self.current_node]['y']
-        drone_lon = self.G.nodes[self.current_node]['x']
-        target_lat = self.G.nodes[self.target_node]['y']
-        target_lon = self.G.nodes[self.target_node]['x']
-        
-        return np.array([drone_lat, drone_lon, self.battery, target_lat, target_lon], dtype=np.float32)
+        obs = []
+        for i in range(self.num_drones):
+            obs.append(self.G.nodes[self.drone_nodes[i]]['y'])
+            obs.append(self.G.nodes[self.drone_nodes[i]]['x'])
+            obs.append(self.drone_batteries[i])
+            
+        for target in self.targets:
+            obs.append(self.G.nodes[target["node"]]['y'])
+            obs.append(self.G.nodes[target["node"]]['x'])
+            obs.append(target["severity"])
+            obs.append(target["active"])
+            
+        obs.append(0.0) # Genel rüzgarı sildik, sabit sıfır yolluyoruz ki veri boyutu bozulmasın
+        return np.array(obs, dtype=np.float32)
