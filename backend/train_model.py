@@ -15,7 +15,7 @@ print("\n3. Aşama: EĞİTİM BAŞLIYOR! (10.000 Adım)")
 print("Bu işlem bilgisayarınızın hızına göre 1-3 dakika arası sürebilir. Lütfen bekleyin...")
 
 # Modeli 10.000 adım boyunca eğitiyoruz (Şarjını bitirecek, kaybolacak ama sonunda öğrenecek)
-model.learn(total_timesteps=100000)
+model.learn(total_timesteps=500000)
 
 print("\n4. Aşama: Eğitim Bitti! Öğrenilen Bilgiler Kaydediliyor...")
 # Eğitilmiş modeli 'drone_ai_model.zip' adıyla bilgisayara kaydediyoruz

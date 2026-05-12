@@ -52,7 +52,7 @@ class DroneRoutingEnv(gym.Env):
             self.targets.append({
                 "node": node,
                 "severity": random.randint(1, 10),
-                "local_wind": random.uniform(0.0, 8.0),
+               "local_wind": random.uniform(0.0, 4.0),
                 "active": 1.0,
                 "claimed_by": -1 
             })
@@ -117,7 +117,7 @@ class DroneRoutingEnv(gym.Env):
                         protected_nodes = {self.base_node} | {t["node"] for t in self.targets} | set(self.drone_nodes)
                         
                         # Dinamik Engel Oluşumu
-                        if random.random() < 0.02 and self.drone_states[i] == "GOREVDE" and next_node not in protected_nodes:
+                        if random.random() < 0.01 and self.drone_states[i] == "GOREVDE" and next_node not in protected_nodes:
                             self.blocked_nodes.add(next_node)
                             self.drone_obstacles_avoided[i] += 1
                             self.active_obstacles_map.append({"lat": self.G.nodes[next_node]['y'], "lon": self.G.nodes[next_node]['x']})
